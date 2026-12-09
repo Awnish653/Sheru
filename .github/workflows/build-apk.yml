@@ -1,0 +1,60 @@
+name: Build Sheru APK
+
+on:
+  push:
+    paths:
+      - "Sheru.zip"
+      - ".github/workflows/build-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check uploaded archive
+        run: |
+          test -f Sheru.zip || { echo "::error::Sheru.zip is missing. Upload the provided archive to the repository root."; exit 1; }
+          unzip -t Sheru.zip
+
+      - name: Reconstruct APK from compiled package files
+        run: |
+          mkdir -p work/input work/apk
+          unzip -q Sheru.zip -d work/input
+          if [ -d work/input/Sheru ]; then
+            cp -a work/input/Sheru/. work/apk/
+          else
+            cp -a work/input/. work/apk/
+          fi
+          test -f work/apk/AndroidManifest.xml || { echo "::error::AndroidManifest.xml not found in archive."; exit 1; }
+          test -f work/apk/resources.arsc || { echo "::error::resources.arsc not found in archive."; exit 1; }
+          test -d work/apk/res || { echo "::error::res/ directory not found in archive."; exit 1; }
+          find work/apk -maxdepth 2 -type f | head -40
+
+      - name: Set up Android SDK build tools
+        uses: android-actions/setup-android@v3
+      - name: Install build tools
+        run: sdkmanager "build-tools;35.0.0"
+
+      - name: Package, align and sign APK
+        run: |
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          (cd work/apk && zip -qr ../Sheru-unsigned.apk .)
+          "$BT/zipalign" -f -p 4 work/Sheru-unsigned.apk work/Sheru-aligned.apk
+          keytool -genkeypair -v -keystore work/sheru-debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          "$BT/apksigner" sign --ks work/sheru-debug.keystore --ks-pass pass:android --key-pass pass:android --out Sheru.apk work/Sheru-aligned.apk
+          "$BT/apksigner" verify --verbose Sheru.apk
+          ls -lh Sheru.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sheru-APK
+          path: Sheru.apk
+          if-no-files-found: error
+          retention-days: 30
