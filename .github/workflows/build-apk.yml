@@ -34,6 +34,8 @@ jobs:
           test -f work/apk/AndroidManifest.xml || { echo "::error::AndroidManifest.xml not found in archive."; exit 1; }
           test -f work/apk/resources.arsc || { echo "::error::resources.arsc not found in archive."; exit 1; }
           test -d work/apk/res || { echo "::error::res/ directory not found in archive."; exit 1; }
+          # Remove stale signatures inherited from the uploaded APK contents.
+          find work/apk/META-INF -type f \( -iname '*.SF' -o -iname '*.RSA' -o -iname '*.DSA' -o -iname 'SIG-*' \) -delete 2>/dev/null || true
           find work/apk -maxdepth 2 -type f | head -40
 
       - name: Set up Android SDK build tools
@@ -49,8 +51,9 @@ jobs:
           (cd work/apk && zip -qr ../Sheru-unsigned.apk .)
           "$BT/zipalign" -f -p 4 work/Sheru-unsigned.apk work/Sheru-aligned.apk
           keytool -genkeypair -v -keystore work/sheru-debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          "$BT/apksigner" sign --ks work/sheru-debug.keystore --ks-pass pass:android --key-pass pass:android --out Sheru.apk work/Sheru-aligned.apk
-          "$BT/apksigner" verify --verbose Sheru.apk
+          "$BT/apksigner" sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --ks work/sheru-debug.keystore --ks-pass pass:android --key-pass pass:android --out Sheru.apk work/Sheru-aligned.apk
+          "$BT/aapt" dump badging Sheru.apk
+          "$BT/apksigner" verify --verbose --print-certs Sheru.apk
           ls -lh Sheru.apk
 
       - name: Upload APK artifact
